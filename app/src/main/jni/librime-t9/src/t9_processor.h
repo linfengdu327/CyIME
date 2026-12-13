@@ -278,6 +278,9 @@ private:
     // 双拼九键：每个字两个键。拂动固定的字母要和这个字的双拼键比，不能和全拼读音比（hai 的第二键是 d 不是 a）。
     // 双拼键由方案自己的拼写规则（speller/algebra）从读音推出来，含模糊音派生出的近音键。
     bool double_pinyin_ = false;
+    // SP10 九键双拼：数字 1 是韵母码（ia/ie/iu/in 第二位），不能当分词键。
+    // 由方案 t9/digit_one_as_separator: false 打开；默认 true，官方所有方案行为不变。
+    bool digit_one_as_separator_ = true;
     std::shared_ptr<Projection> double_pinyin_algebra_;
     mutable std::unordered_map<std::string, std::vector<std::string>> double_pinyin_codes_;
     const std::vector<std::string>& DoublePinyinCodes(const std::string& syllable) const;
