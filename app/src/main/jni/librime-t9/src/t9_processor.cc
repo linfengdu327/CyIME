@@ -103,6 +103,12 @@ T9Processor::T9Processor(const Ticket& ticket) : Processor(ticket) {
             bool digit_one_as_separator = true;
             config->GetBool("t9/digit_one_as_separator", &digit_one_as_separator);
             digit_one_as_separator_ = digit_one_as_separator;
+            // SP10 左栏读音：方案声明 t9/left_panel_readings: true 时，用本方案的代数
+            // 把词库音节编成数字串，建立「数字串→音节」反查表，左栏据此显示读音。
+            bool left_panel_readings = false;
+            config->GetBool("t9/left_panel_readings", &left_panel_readings);
+            left_panel_readings_ = left_panel_readings && double_pinyin_;
+            if (left_panel_readings_) BuildSchemeReadings();
         }
     }
 
@@ -1009,6 +1015,42 @@ bool T9Processor::MatchesLetterConstraints(size_t rime_start, size_t rime_end, c
     return true;
 }
 
+// SP10 左栏读音：遍历词库音节，用本方案的 speller/algebra 编成数字串，建反查表。
+// 与 DoublePinyinCodes 的区别：这里保留「纯数字」编码（SP10 的两位数字码），
+// 而 DoublePinyinCodes 只留纯字母的两键拼写，用于拂动字母约束。
+void T9Processor::BuildSchemeReadings() {
+    scheme_readings_.clear();
+    if (!double_pinyin_algebra_) return;
+    static const char* kSyllables =
+        "de shi yi ji wo ta you zai zhi ren li zhe ge zi zhei qi xiang wei di da dao lai jiu zhong shang qing shen jian ye xiao ma huo guo na hui shuo mei jing xi he er wu sheng dan yao yu hai fang jin xia en si shou hou qu eng jie hao ba yan xing fu kan jia zuo hua dui ran tian yuan dei bu zhang xie chang cheng xian fa qian bei zhu zheng ming a lian jiao gong bian an liang chu dian yin ru ci wen xin wang dong tou shu bi zhen tong gan duo ying hu wan mian fan ju hen ke guan yang jiang kai ban xue yong jue bao cai le feng ting ling fen bai lao suo dang dai fei nan xu bing gao nian gu o mo la shan zhao mu liu ding shai zui tai cong shui lu ti que chi quan nv san ya zhan zou rang sui ben gei hang du tu deng huan yue shao man guang su ai kou zen han kong luo chen qiang gen chuan zu yun kuai qin gai wai tiao lin lei tan ping mi huang gui zao qie se ni e bie zhou chao duan cha hong zong gang qiu long ri xiu zhuan geng bo ku zhuang sha biao che meng chong pai tao dou xiong she hei xuan song ze po gou pa rong pi nei men diao pian bang suan mao tuo mang te tui kuang hun leng xun wa pao qiao jun mai lan guai shuang lun nao lv min can chan ruo lang shei chuang ceng cao pu cuo chou lou pin pang cun pei ha chun dun nu liao nai zhuo zhun pan piao nong tang peng re luan tie miao tuan lie shun zan heng cang ce zha juan mou niang kao zhui ning qun sun niu ken ao kang reng gua rou sai nin ka huai cui kui shuai fo ou die fou chui lve teng kun rao sao cu rui kuo sang mie zun kuan bin gun nuo zhai zeng ruan sa sou sen niao kua zang qiong chai diu ne ca za nie pen tun beng shua zei zhua nuan ga zuan jiong run ang cou weng keng cuan pie seng nang nen neng yo chuai zhuai chuo nve miu shuan cen pou qia tei me lo cei dia ei nou kei lia den chua biang fiao rua";
+    std::set<std::string> seen;
+    std::string cur;
+    auto flush = [&]() {
+        if (cur.empty()) return;
+        Script script;
+        script.AddSyllable(cur);
+        double_pinyin_algebra_->Apply(&script);
+        for (const auto& entry : script) {
+            const std::string& code = entry.first;
+            if (code.empty() || code.size() > 6) continue;
+            bool digits = true;
+            for (char ch : code) {
+                if (ch < '1' || ch > '9') { digits = false; break; }
+            }
+            if (!digits) continue;
+            std::string key = cur + "|" + code;
+            if (!seen.insert(key).second) continue;
+            scheme_readings_.push_back({cur, code});
+        }
+        cur.clear();
+    };
+    for (const char* p = kSyllables; ; ++p) {
+        if (*p == ' ' || *p == '\n' || *p == '\0') { flush(); if (*p == '\0') break; }
+        else cur += *p;
+    }
+    T9LOG("BuildSchemeReadings: %zu readings indexed", scheme_readings_.size());
+}
+
 // 读音 → 本方案的双拼键（只要全是字母的两键拼写；数字和半字母半数字的派生是给按键用的）。
 const std::vector<std::string>& T9Processor::DoublePinyinCodes(const std::string& syllable) const {
     auto cached = double_pinyin_codes_.find(syllable);
@@ -1562,6 +1604,22 @@ void T9Processor::GetFirstSyllableOptions(const std::string& digits, int max_res
     // 英文/词级预测方案（kNone）：不生成拼音音节候选（Kotlin firstOptions 为空）。
     if (left_panel_mode_ == t9_panel_state::LeftPanelMode::kNone) {
         out.clear();
+        return;
+    }
+    // SP10 等数字直出方案：左栏读音按本方案反查，不用标准九键字母表。
+    if (left_panel_readings_ && !scheme_readings_.empty()) {
+        out.clear();
+        std::set<std::string> seen;
+        // 与标准表 FirstSyllableOptions 一致：从长到短按数字前缀匹配。
+        for (int len = static_cast<int>(digits.size()); len >= 1; --len) {
+            const std::string prefix = digits.substr(0, len);
+            for (const auto& entry : scheme_readings_) {
+                if (entry.code.compare(0, prefix.size(), prefix) != 0) continue;
+                if (!seen.insert(entry.pinyin).second) continue;
+                out.push_back(entry.pinyin + "|" + std::to_string(len));
+                if (static_cast<int>(out.size()) >= max_results) return;
+            }
+        }
         return;
     }
     t9_panel_state::GetFirstSyllableOptions(digits, max_results, out);
