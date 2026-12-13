@@ -281,9 +281,16 @@ private:
     // SP10 九键双拼：数字 1 是韵母码（ia/ie/iu/in 第二位），不能当分词键。
     // 由方案 t9/digit_one_as_separator: false 打开；默认 true，官方所有方案行为不变。
     bool digit_one_as_separator_ = true;
+    // SP10 等数字直出双拼方案：左栏读音要按本方案的 speller/algebra 反查，
+    // 而不是用写死的标准九键字母表（9→wxyz）。方案写 t9/left_panel_readings: true 时打开。
+    bool left_panel_readings_ = false;
+    // 读音反查索引：数字串前缀 → 该串在本方案下能拼出的音节。
+    struct ReadingEntry { std::string pinyin; std::string code; };
+    std::vector<ReadingEntry> scheme_readings_;
     std::shared_ptr<Projection> double_pinyin_algebra_;
     mutable std::unordered_map<std::string, std::vector<std::string>> double_pinyin_codes_;
     const std::vector<std::string>& DoublePinyinCodes(const std::string& syllable) const;
+    void BuildSchemeReadings();
     bool MatchesDoublePinyinConstraints(int first_pos, int covered, const std::string& comment) const;
     bool KeepsLetterConstraint(int pos, char letter) const;
     std::string original_digit_sequence_;
