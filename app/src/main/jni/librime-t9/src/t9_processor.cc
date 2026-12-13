@@ -98,6 +98,11 @@ T9Processor::T9Processor(const Ticket& ticket) : Processor(ticket) {
                 auto algebra = std::make_shared<Projection>();
                 if (algebra->Load(config->GetList("speller/algebra"))) double_pinyin_algebra_ = algebra;
             }
+            // SP10 九键双拼把 1 当韵母码：方案写 t9/digit_one_as_separator: false 时，
+            // 1 键走 HandleDigitKey 进入数字编码；默认 true 保持官方分词行为。
+            bool digit_one_as_separator = true;
+            config->GetBool("t9/digit_one_as_separator", &digit_one_as_separator);
+            digit_one_as_separator_ = digit_one_as_separator;
         }
     }
 
@@ -178,7 +183,13 @@ ProcessResult T9Processor::ProcessKeyEvent(const KeyEvent& key_event) {
         return HandleDigitKey(static_cast<char>(ch));
     }
 
-    // 分词键 1 或 '
+    // SP10 等方案把 1 当韵母码：方案声明 digit_one_as_separator: false 时，
+    // 1 键和 2-9 一样进数字编码（如 xie=91、jin=51），不再被吞成分词符。
+    if (ch == '1' && !digit_one_as_separator_) {
+        return HandleDigitKey('1');
+    }
+
+    // 分词键 1 或 '（官方默认：1 分词；分词功能始终可用 ' 键）
     if (ch == '1') {
         return HandleSeparatorKey();
     }
